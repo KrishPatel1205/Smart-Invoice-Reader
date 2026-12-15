@@ -1,0 +1,250 @@
+{
+  "name": "Smart Invoice Reader",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "invoice",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "n1",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "smart-invoice-reader"
+    },
+    {
+      "parameters": {
+        "jsCode": "// n8n Code node: \"Prepare Request\"  (Mode: Run Once for All Items)\n// Builds the Gemini request: prompt (versioned), JSON schema, and the file as base64.\n\nconst MODEL = 'gemini-3.5-flash-lite';       // change here if Google retires/renames the model\nconst wh = $input.first().json;              // webhook output (works even if you rename the node)\nconst PROMPT_VERSION = (wh.query && wh.query.prompt) || 'v2';   // POST /invoice?prompt=v1\n\nconst bin = $input.first().binary || {};\nconst key = Object.keys(bin)[0];\nif (!key) throw new Error('No file received. Send multipart/form-data with a \"file\" field.');\n\nconst mimeType = bin[key].mimeType || 'application/pdf';\nconst allowed = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'];\nif (!allowed.includes(mimeType)) throw new Error('Unsupported file type: ' + mimeType);\n\nconst buf = await this.helpers.getBinaryDataBuffer(0, key);\nif (buf.length > 15 * 1024 * 1024) throw new Error('File too large (max 15 MB).');\n\nconst PROMPTS = {\n  // v1: minimal baseline, used to show prompt iteration in the eval\n  v1: 'Extract the invoice data from the document.',\n  // v2: explicit rules for the failure modes found while evaluating v1\n  v2: `You extract structured data from invoices for an accounting system.\nRules:\n- Copy values exactly as printed. NEVER invent, guess or \"fix\" a value. If a field is not on the document, return null.\n- invoice_number: the invoice/bill number only. Null if none is printed.\n- invoice_date and due_date: convert to ISO YYYY-MM-DD. For ambiguous numeric dates (e.g. 03/02/2025) use the currency and vendor locale: INR, EUR, GBP, AUD => DD/MM/YYYY; USD => MM/DD/YYYY.\n- currency: ISO 4217 code (USD, INR, EUR). Map symbols and \"Rs.\" to codes.\n- Amounts are plain numbers with no currency symbols or thousands separators.\n- line_items: one entry per product/service row. quantity and unit_price as printed; amount = the row's printed total.\n- subtotal: the sum before tax. discount_total: positive number (0 if none). tax_total: all taxes combined (e.g. CGST + SGST). total: the final amount due AS PRINTED, even if it looks wrong.\n- confidence: 0 to 1, how sure you are the extraction is complete and correct (lower it for blurry, partial or unusual documents).\n- notes: short note for anything odd you noticed, else null.`\n};\nconst SYSTEM = PROMPTS[PROMPT_VERSION] || PROMPTS.v2;\n\nconst num = { type: 'NUMBER', nullable: true };\nconst str = { type: 'STRING', nullable: true };\nconst SCHEMA = {\n  type: 'OBJECT',\n  properties: {\n    invoice_number: str,\n    vendor_name: str,\n    invoice_date: str,\n    due_date: str,\n    currency: str,\n    line_items: {\n      type: 'ARRAY',\n      items: {\n        type: 'OBJECT',\n        properties: { description: str, quantity: num, unit_price: num, amount: num },\n        required: ['description', 'quantity', 'unit_price', 'amount']\n      }\n    },\n    subtotal: num, discount_total: num, tax_total: num, total: num,\n    confidence: { type: 'NUMBER' },\n    notes: str\n  },\n  required: ['invoice_number', 'vendor_name', 'invoice_date', 'currency', 'line_items',\n             'subtotal', 'discount_total', 'tax_total', 'total', 'confidence']\n};\n\nconst requestBody = {\n  systemInstruction: { parts: [{ text: SYSTEM }] },\n  contents: [{\n    role: 'user',\n    parts: [\n      { inlineData: { mimeType, data: buf.toString('base64') } },\n      { text: 'Extract the invoice data.' }\n    ]\n  }],\n  generationConfig: {\n    temperature: 0,\n    responseMimeType: 'application/json',\n    responseSchema: SCHEMA\n  }\n};\n\nreturn [{\n  json: {\n    requestBody,\n    model: MODEL,\n    promptVersion: PROMPT_VERSION,\n    fileName: bin[key].fileName || 'upload',\n    startedAt: Date.now()\n  }\n}];\n"
+      },
+      "id": "n2",
+      "name": "Prepare Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $json.model }}:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.requestBody }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "n3",
+      "name": "Gemini Extract",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "notes": "Credential: Header Auth, name 'x-goog-api-key', value = your Gemini API key"
+    },
+    {
+      "parameters": {
+        "jsCode": "// n8n Code node: \"Validate Output\"  (Mode: Run Once for All Items)\n// Parses Gemini's JSON, runs business-rule checks, and decides ok vs needs_review.\n\nconst prep = $('Prepare Request').first().json;\nconst res = $input.first().json;\n\n// Rough PAID-tier price per 1M tokens, only to estimate cost (free tier = $0). Check current pricing.\nconst PRICE_IN = 0.30, PRICE_OUT = 2.50;\n\nconst issues = [];\nlet data = null;\n\ntry {\n  if (res.error) throw new Error(typeof res.error === 'string' ? res.error : (res.error.message || 'API error'));\n  const parts = res.candidates?.[0]?.content?.parts || [];\n  const text = parts.map(p => p.text || '').join('').replace(/```json|```/g, '').trim();\n  if (!text) throw new Error('empty response (' + (res.candidates?.[0]?.finishReason || 'no candidates') + ')');\n  data = JSON.parse(text);\n} catch (e) {\n  issues.push('LLM_OUTPUT_INVALID: ' + e.message);\n}\n\nconst round = n => Math.round(n * 100) / 100;\n\nif (data) {\n  const items = Array.isArray(data.line_items) ? data.line_items : [];\n  const total = data.total;\n  const tol = Math.max(0.02, Math.abs(total || 0) * 0.005);   // 0.5% or 2 cents\n  const near = (a, b) => Math.abs(a - b) <= tol;\n\n  // 1. required fields\n  for (const f of ['invoice_number', 'vendor_name', 'invoice_date', 'total']) {\n    if (data[f] === null || data[f] === undefined || data[f] === '') issues.push('MISSING_FIELD: ' + f);\n  }\n  // 2. date sanity\n  if (data.invoice_date) {\n    const d = new Date(data.invoice_date + 'T00:00:00Z');\n    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(data.invoice_date) || isNaN(d)) issues.push('BAD_DATE: ' + data.invoice_date);\n  }\n  // 3. currency sanity\n  if (!data.currency || !/^[A-Z]{3}$/.test(data.currency)) issues.push('BAD_CURRENCY: ' + data.currency);\n  // 4. line item arithmetic\n  if (items.length === 0) issues.push('NO_LINE_ITEMS');\n  items.forEach((li, i) => {\n    if ([li.quantity, li.unit_price, li.amount].every(v => typeof v === 'number') &&\n        Math.abs(li.quantity * li.unit_price - li.amount) > Math.max(0.02, Math.abs(li.amount) * 0.005)) {\n      issues.push(`LINE_MATH_MISMATCH: item ${i + 1}`);\n    }\n  });\n  // 5. sum of lines vs subtotal\n  const lineSum = round(items.reduce((s, li) => s + (li.amount || 0), 0));\n  const subtotal = typeof data.subtotal === 'number' ? data.subtotal : lineSum;\n  if (typeof data.subtotal === 'number' && items.length && !near(lineSum, data.subtotal)) {\n    issues.push(`SUBTOTAL_MISMATCH: lines sum to ${lineSum}, subtotal is ${data.subtotal}`);\n  }\n  // 6. subtotal - discount + tax vs total  (the check that catches tampered/misread totals)\n  if (typeof total === 'number') {\n    const expected = round(subtotal - (data.discount_total || 0) + (data.tax_total || 0));\n    if (!near(expected, total)) issues.push(`TOTAL_MISMATCH: expected ${expected}, printed ${total}`);\n  }\n  // 7. model's own confidence\n  if (typeof data.confidence === 'number' && data.confidence < 0.75) issues.push('LOW_CONFIDENCE: ' + data.confidence);\n}\n\nconst u = res.usageMetadata || {};\nconst inTok = u.promptTokenCount || 0;\nconst outTok = (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0);\n\nreturn [{\n  json: {\n    status: issues.length === 0 ? 'ok' : 'needs_review',\n    issues,\n    data,\n    meta: {\n      file_name: prep.fileName,\n      model: prep.model,\n      prompt_version: prep.promptVersion,\n      latency_ms: Date.now() - prep.startedAt,\n      input_tokens: inTok,\n      output_tokens: outTok,\n      est_cost_usd: Number(((inTok * PRICE_IN + outTok * PRICE_OUT) / 1e6).toFixed(6))\n    }\n  }\n}];\n"
+      },
+      "id": "n4",
+      "name": "Validate Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO invoices\n (vendor_name, invoice_number, invoice_date, currency, subtotal, tax_total, discount_total, total,\n  status, issues, line_items, confidence, prompt_version, model, latency_ms, input_tokens, output_tokens, file_name)\nVALUES ($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12,$13,$14,$15,$16,$17,$18)\nON CONFLICT (vendor_name, invoice_number) DO NOTHING\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.data?.vendor_name ?? null, $json.data?.invoice_number ?? null, $json.data?.invoice_date ?? null, $json.data?.currency ?? null, $json.data?.subtotal ?? null, $json.data?.tax_total ?? null, $json.data?.discount_total ?? null, $json.data?.total ?? null, $json.status, JSON.stringify($json.issues), JSON.stringify($json.data?.line_items ?? []), $json.data?.confidence ?? null, $json.meta.prompt_version, $json.meta.model, $json.meta.latency_ms, $json.meta.input_tokens, $json.meta.output_tokens, $json.meta.file_name ] }}"
+        }
+      },
+      "id": "n5",
+      "name": "Store in Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        960,
+        300
+      ],
+      "alwaysOutputData": true,
+      "notes": "Attach your Postgres/Supabase credential"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $('Validate Output').first().json.status }}",
+              "rightValue": "needs_review",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "n6",
+      "name": "Needs review?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "PASTE_SLACK_OR_DISCORD_WEBHOOK_URL",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { text: 'Invoice needs review: ' + $('Validate Output').first().json.meta.file_name + ' | ' + $('Validate Output').first().json.issues.join('; ') } }}",
+        "options": {}
+      },
+      "id": "n7",
+      "name": "Notify reviewer (optional)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        200
+      ],
+      "disabled": true,
+      "notes": "Enable and paste a Slack/Discord incoming-webhook URL (free). For Discord change 'text' to 'content'."
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ Object.assign({}, $('Validate Output').first().json, { db_id: $('Store in Postgres').first().json.id ?? null, duplicate: !$('Store in Postgres').first().json.id }) }}",
+        "options": {}
+      },
+      "id": "n8",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1680,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Prepare Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Request": {
+      "main": [
+        [
+          {
+            "node": "Gemini Extract",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Extract": {
+      "main": [
+        [
+          {
+            "node": "Validate Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Output": {
+      "main": [
+        [
+          {
+            "node": "Store in Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store in Postgres": {
+      "main": [
+        [
+          {
+            "node": "Needs review?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs review?": {
+      "main": [
+        [
+          {
+            "node": "Notify reviewer (optional)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify reviewer (optional)": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}
