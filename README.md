@@ -5,13 +5,10 @@ Upload an invoice and get clean, **verified** data back. An n8n workflow sends t
 Built as a prototype for the invoicing use case: AI reads the document, but code decides whether to trust it.
 
 **Live demo (sample data, no servers needed):** https://YOUR-USERNAME.github.io/smart-invoice-reader/  
-**Jump to:** [the n8n workflow](#the-n8n-workflow) · [run it yourself](#run-it-yourself) · [evaluation](#evaluation)
 
 ## The n8n workflow
 <img width="1496" height="447" alt="image" src="https://github.com/user-attachments/assets/f291dcf1-ab5e-4063-9b49-1c9305ec3abc" />
 
-
-**[Download the workflow JSON](n8n/invoice_reader_workflow.json)**, then in n8n choose *Workflows > Import from file*. Nothing else to rebuild: the prompt, JSON schema and validation code are inside the nodes (the code is also readable in [`n8n/code/`](n8n/code)).
 
 ```mermaid
 flowchart LR
