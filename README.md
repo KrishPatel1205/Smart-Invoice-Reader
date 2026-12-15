@@ -4,8 +4,6 @@ Upload an invoice and get clean, **verified** data back. An n8n workflow sends t
 
 Built as a prototype for the invoicing use case: AI reads the document, but code decides whether to trust it.
 
-**Live demo (sample data, no servers needed):** https://YOUR-USERNAME.github.io/smart-invoice-reader/  
-
 ## The n8n workflow
 <img width="1496" height="447" alt="image" src="https://github.com/user-attachments/assets/f291dcf1-ab5e-4063-9b49-1c9305ec3abc" />
 
