@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Invoice Reader</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400..700&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet">
+<meta name="color-scheme" content="light">
+<style>
+/* taste-skill deal: "Sheet and biro" (white-link-blue) + Host Grotesk / JetBrains Mono, soft radius */
+:root{--p-bg:#ffffff;--p-surface:#f4f4f4;--p-ink:#111111;--p-muted:#6b6b6b;--p-accent:#1a4be0;--p-accent-ink:#ffffff;
+--bg:var(--p-bg);--surface:var(--p-surface);--ink:var(--p-ink);--muted:var(--p-muted);--accent:var(--p-accent);--accent-ink:var(--p-accent-ink);
+--line:#e4e4e4;--edge:#cfcfcf;--ok:#17753f;--ok-bg:#e1f3e8;--warn:#a04a06;--warn-bg:#fdebd9;--err:#b3261e;
+--display:"Host Grotesk",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;--r:12px;--ease:cubic-bezier(.2,.7,.2,1)}
+*{box-sizing:border-box}html{color-scheme:light}html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:400 16px/1.55 var(--display)}
+header{display:flex;align-items:center;gap:24px;padding:18px max(24px,calc((100% - 1040px)/2));border-bottom:1px solid var(--line);flex-wrap:wrap}
+.brand{font-weight:600;font-size:18px;letter-spacing:-.03em;margin-right:auto}
+nav{display:flex;gap:24px}
+nav button{position:relative;font:inherit;background:none;border:0;color:var(--muted);padding:6px 0;cursor:pointer;transition:color .2s}
+nav button::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--accent);transform:scaleX(0);transform-origin:left;transition:transform .3s var(--ease)}
+nav button:hover,nav button[aria-current=true]{color:var(--ink)}nav button:hover::after,nav button[aria-current=true]::after{transform:scaleX(1)}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,tr:focus-visible,.drop:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+main{max-width:1040px;margin:0 auto;padding:56px 24px 96px}
+h1{font-weight:500;font-size:clamp(36px,5.6vw,64px);line-height:1.03;letter-spacing:-.04em;margin:0 0 14px}
+.sub{color:var(--muted);margin:0 0 36px;max-width:56ch;font-size:18px}
+.view{display:none}.view.on{display:block}
+.drop{border:1.5px dashed var(--edge);border-radius:var(--r);padding:56px 24px;text-align:center;background:var(--surface);cursor:pointer;transition:transform .25s var(--ease),border-color .2s,background .2s}
+.drop:hover,.drop.over{transform:translateY(-2px);border-color:var(--accent);background:#eef2fd}
+.drop strong{display:block;font-size:21px;font-weight:500;letter-spacing:-.025em;margin-bottom:4px}
+.row{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:20px 0}
+.btn{font:inherit;font-weight:500;background:var(--accent);color:var(--accent-ink);border:0;padding:11px 24px;border-radius:99px;cursor:pointer;transition:transform .15s var(--ease),background .2s}
+.btn:hover:not(:disabled){transform:translateY(-1px);background:#1239b8}.btn:active:not(:disabled){transform:translateY(1px) scale(.98)}
+.btn.ghost{background:none;color:var(--ink);border:1px solid var(--edge)}.btn.ghost:hover:not(:disabled){background:var(--surface)}
+.btn:disabled{opacity:.4;cursor:default}
+.files{color:var(--muted);font-size:15px}
+.pill{display:inline-block;padding:2px 11px;border-radius:99px;font-size:14px;font-weight:500}
+.pill.ok{background:var(--ok-bg);color:var(--ok)}.pill.needs_review{background:var(--warn-bg);color:var(--warn)}
+/* the one dealt moment: a result is a sheet of paper, and a bad total is circled in pen */
+.res{background:#fff;border:1px solid var(--line);border-top:4px solid var(--ok);border-radius:var(--r);margin-top:18px;padding:26px 30px;box-shadow:0 14px 32px -20px rgba(17,17,17,.28);transition:transform .25s var(--ease)}
+.res:hover{transform:translateY(-2px)}.res.needs_review{border-top-color:var(--warn)}
+.res h3{margin:0;font-size:23px;font-weight:500;letter-spacing:-.025em;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.res .file{color:var(--muted);font-weight:400;font-size:15px;letter-spacing:0}
+.facts{display:flex;gap:40px;flex-wrap:wrap;margin:20px 0}
+.facts div{font-family:var(--mono);font-size:15px}.facts div span{display:block;color:var(--muted);font-size:14px;font-family:var(--display)}.facts b{font-size:22px;font-weight:500}
+.math{margin:16px 0;padding:14px 16px;border-top:3px double var(--ink);background:var(--surface);font-family:var(--mono);font-size:14px;line-height:2}
+.math b{font-family:var(--display);font-weight:500;font-size:15px;margin-left:6px}
+.math b.good{color:var(--accent)}.math b.good::before{content:"\2713\00a0"}
+.math b.bad{color:var(--warn);display:inline-block;padding:0 12px;border:2px solid var(--warn);border-radius:52% 48% 55% 45%/58% 46% 54% 42%;transform:rotate(-2deg)}
+.issues{margin:12px 0 0;padding-left:20px;color:var(--warn)}
+.meta{color:var(--muted);font-size:13px;margin-top:14px;font-family:var(--mono)}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-weight:400;color:var(--muted);font-size:14px;padding:10px 16px;border-bottom:1px solid var(--line)}
+td{padding:14px 16px;border-bottom:1px solid var(--line)}
+td.n,th.n{text-align:right;font-family:var(--mono);font-size:14px}
+.tbl{background:#fff;border:1px solid var(--line);border-radius:var(--r);overflow-x:auto}
+.tbl tbody tr:last-child td{border-bottom:0}
+.tbl tbody tr.main{cursor:pointer;transition:background .15s}.tbl tbody tr.main:hover{background:var(--surface)}
+.detail td{background:var(--surface);font-size:15px}
+.stats{display:flex;gap:56px;flex-wrap:wrap;padding:6px 0 30px}
+.stats div b{display:block;font-size:48px;font-weight:500;letter-spacing:-.045em;line-height:1.1}
+.stats div span{color:var(--muted);font-size:15px}
+.chips button{font:inherit;font-size:15px;padding:6px 16px;border-radius:99px;border:1px solid var(--edge);background:none;color:var(--ink);cursor:pointer;transition:background .15s,transform .15s var(--ease)}
+.chips button:hover{background:var(--surface);transform:translateY(-1px)}.chips button:active{transform:translateY(1px)}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.msg{padding:16px 20px;border-radius:var(--r);background:var(--surface);margin-top:16px;color:var(--muted)}
+.msg.err{color:var(--err);background:#fdeceb;box-shadow:inset 3px 0 0 var(--err)}
+form.set{background:var(--surface);border-radius:var(--r);padding:28px;display:grid;gap:20px;max-width:640px}
+label{display:grid;gap:6px;font-weight:500}label small{font-weight:400;color:var(--muted);font-size:14px}
+input[type=text],input[type=password],select{font:inherit;padding:11px 12px;border:1px solid var(--edge);border-radius:8px;background:#fff;color:var(--ink);width:100%;transition:border-color .2s}
+input[type=text]:hover,input[type=password]:hover,select:hover{border-color:var(--accent)}
+.chk{display:flex;gap:10px;align-items:center;font-weight:400}.chk input{accent-color:var(--accent)}
+details{margin-top:28px;max-width:640px;color:var(--muted)}details summary{cursor:pointer;color:var(--ink)}
+details pre{background:var(--surface);padding:14px;border-radius:8px;overflow-x:auto;font:13px var(--mono);color:var(--ink)}
+@media (prefers-reduced-motion:no-preference){
+#upload h1,#upload .sub,.brand{animation:enter .7s var(--ease) both}#upload .sub{animation-delay:.08s}
+.res{animation:enter .35s var(--ease) both}@keyframes enter{from{opacity:0;transform:translateY(10px)}}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Smart Invoice Reader</div>
+  <nav aria-label="Pages">
+    <button data-v="upload">Upload</button>
+    <button data-v="dashboard">Invoices</button>
+    <button data-v="settings">Connections</button>
+  </nav>
+</header>
+<main>
+<section id="upload" class="view">
+  <h1>Upload invoices</h1>
+  <p class="sub">Drop PDFs or images. Each file is read by the AI, checked against its own arithmetic, and flagged for review if anything doesn’t add up.</p>
+  <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose invoice files">
+    <strong>Drop invoices here or click to choose</strong>
+    <span class="files">PDF, PNG, JPG or WebP, up to 15 MB each</span>
+    <input id="file" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" multiple hidden>
+  </div>
+  <div class="row"><button class="btn" id="go" disabled>Extract data</button><span class="files" id="picked">No files selected.</span></div>
+  <div id="results"></div>
+</section>
+
+<section id="dashboard" class="view">
+  <h1>Invoices</h1>
+  <p class="sub">Everything stored in your database, newest first. Select a row to see its line items and checks.</p>
+  <div class="row"><button class="btn ghost" id="refresh">Refresh</button>
+    <span class="chips" role="group" aria-label="Filter"><button data-f="all" aria-pressed="true">All</button> <button data-f="ok" aria-pressed="false">Verified</button> <button data-f="needs_review" aria-pressed="false">Needs review</button></span></div>
+  <div class="stats" id="stats"></div>
+  <div id="list"></div>
+</section>
+
+<section id="settings" class="view">
+  <h1>Connections</h1>
+  <p class="sub">Paste your own endpoints here. They are saved only in this browser (localStorage) and never leave your device except to call your own n8n and Supabase.</p>
+  <form class="set" id="form" autocomplete="off">
+    <label>n8n webhook URL <small>Production URL from the Webhook node, e.g. http://localhost:5678/webhook/invoice</small><input type="text" id="webhook"></label>
+    <label>Prompt version <select id="prompt"><option value="v2">v2 (rules)</option><option value="v1">v1 (minimal)</option></select></label>
+    <label>Supabase project URL <small>e.g. https://abcdxyz.supabase.co</small><input type="text" id="sbUrl"></label>
+    <label>Supabase anon or publishable key <small>Never use the service_role key here.</small><input type="password" id="sbKey"></label>
+    <label class="chk"><input type="checkbox" id="demo"> Demo mode (sample data, no servers needed)</label>
+    <div class="row" style="margin:0"><button class="btn" type="submit">Save connections</button><span id="saved" class="files" role="status"></span></div>
+  </form>
+  <details><summary>One-time setup so the Invoices page can read your data</summary>
+<p>Run in the Supabase SQL editor. This lets the public key read rows but never change them:</p>
+<pre>alter table invoices enable row level security;
+create policy "public read" on invoices
+  for select to anon using (true);</pre>
+<p>In n8n, open the Webhook node → Options → Allowed Origins (CORS) and enter your site’s origin, for example https://yourname.github.io, then publish the workflow again.</p></details>
+</section>
+</main>
+<script>
+(function(){
+var $=function(i){return document.getElementById(i)};
+var cfg={webhook:'',prompt:'v2',sbUrl:'',sbKey:'',demo:false};
+try{Object.assign(cfg,JSON.parse(localStorage.getItem('sir-cfg')||'{}'))}catch(e){}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function money(v,c){if(v==null||v==='')return '–';try{return new Intl.NumberFormat(undefined,{style:'currency',currency:c||'USD'}).format(v)}catch(e){return (c?c+' ':'')+Number(v).toFixed(2)}}
+function pill(s){return '<span class="pill '+esc(s)+'">'+(s==='ok'?'Verified':'Needs review')+'</span>'}
+
+/* navigation */
+function show(v){if(!$(v))v='upload';document.querySelectorAll('.view').forEach(function(s){s.classList.toggle('on',s.id===v)});
+  document.querySelectorAll('nav button').forEach(function(b){b.setAttribute('aria-current',b.dataset.v===v)});
+  if(location.hash!=='#'+v)history.replaceState(null,'','#'+v);if(v==='dashboard')loadRows()}
+document.querySelectorAll('nav button').forEach(function(b){b.onclick=function(){show(b.dataset.v)}});
+
+/* settings */
+['webhook','prompt','sbUrl','sbKey'].forEach(function(k){$(k).value=cfg[k]||''});$('demo').checked=!!cfg.demo;
+$('form').onsubmit=function(e){e.preventDefault();
+  cfg={webhook:$('webhook').value.trim(),prompt:$('prompt').value,sbUrl:$('sbUrl').value.trim().replace(/\/+$/,''),sbKey:$('sbKey').value.trim(),demo:$('demo').checked};
+  try{localStorage.setItem('sir-cfg',JSON.stringify(cfg));$('saved').textContent='Saved.'}catch(x){$('saved').textContent='Saved for this tab only (browser storage is blocked).'}};
+
+/* upload */
+var files=[];
+function pick(list){files=Array.prototype.slice.call(list);$('go').disabled=!files.length;
+  $('picked').textContent=files.length?files.map(function(f){return f.name}).join(', '):'No files selected.'}
+$('drop').onclick=function(){$('file').click()};
+$('drop').onkeydown=function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();$('file').click()}};
+$('file').onchange=function(){pick(this.files)};
+['dragover','dragenter'].forEach(function(t){$('drop').addEventListener(t,function(e){e.preventDefault();$('drop').classList.add('over')})});
+['dragleave','drop'].forEach(function(t){$('drop').addEventListener(t,function(e){e.preventDefault();$('drop').classList.remove('over')})});
+$('drop').addEventListener('drop',function(e){pick(e.dataTransfer.files)});
+
+var DEMO=[
+ ['Brightline Studio LLC','INV-1001','2025-03-04','USD',850,85,0,935,'ok',[],[['Logo design',1,450],['Brand guidelines PDF',1,300],['Stock photos',5,20]],1510],
+ ['Shree Ganesh Traders','SGT/24-25/0187','2024-11-12','INR',10140,1825.2,0,11965.2,'ok',[],[['Copier paper A4 (ream)',20,285],['Ink cartridge HP 680',4,760],['Stapler heavy duty',2,340],['Whiteboard markers (box)',6,120]],1320],
+ ['Orbit Freight Co','OF-7710','2025-06-02','USD',1350,67.5,0,1617.5,'needs_review',['TOTAL_MISMATCH: expected 1417.5, printed 1617.5'],[['Freight Mumbai-Pune',1,1200],['Handling fee',1,150]],1480],
+ ['Green Leaf Cafe',null,'2025-02-14','USD',405,24.3,0,429.3,'needs_review',['MISSING_FIELD: invoice_number'],[['Catering - team lunch',1,380],['Delivery',1,25]],1390]
+].map(function(r,i){return {id:i+1,vendor_name:r[0],invoice_number:r[1],invoice_date:r[2],currency:r[3],subtotal:r[4],tax_total:r[5],discount_total:r[6],total:r[7],status:r[8],issues:r[9],
+  line_items:r[10].map(function(l){return {description:l[0],quantity:l[1],unit_price:l[2],amount:l[1]*l[2]}}),prompt_version:'v2',model:'demo',latency_ms:r[11],input_tokens:850,output_tokens:300,file_name:'sample-'+(i+1)+'.pdf'}});
+
+function resultCard(out,name){
+  var d=out.data,m=out.meta||{},s=out.status||'needs_review',h='<div class="res '+esc(s)+'"><h3>'+pill(s)+'<span>'+esc(d&&d.vendor_name||'Could not read this file')+'</span><span class="file">'+esc(name)+'</span></h3>';
+  if(d){var c=d.currency;
+    h+='<div class="facts"><div><span>Invoice</span>'+esc(d.invoice_number||'none found')+'</div><div><span>Date</span>'+esc(d.invoice_date||'–')+'</div><div><span>Total</span><b>'+money(d.total,c)+'</b></div><div><span>Line items</span>'+((d.line_items||[]).length)+'</div></div>';
+    var bad=(out.issues||[]).some(function(i){return /MISMATCH/.test(i)});
+    h+='<div class="math">Check: '+money(d.subtotal,c)+' − '+money(d.discount_total||0,c)+' discount + '+money(d.tax_total,c)+' tax = '+money(d.total,c)+' <b class="'+(bad?'bad':'good')+'">'+(bad?'does not add up':'adds up')+'</b></div>'}
+  if(out.issues&&out.issues.length)h+='<ul class="issues">'+out.issues.map(function(i){return '<li>'+esc(i)+'</li>'}).join('')+'</ul>';
+  h+='<div class="meta">'+esc(m.model||'')+' · prompt '+esc(m.prompt_version||'')+' · '+esc(m.latency_ms||'–')+' ms'+(out.duplicate?' · already stored (duplicate)':'')+'</div></div>';return h}
+
+$('go').onclick=async function(){
+  var box=$('results');box.innerHTML='';$('go').disabled=true;
+  if(!cfg.demo&&!cfg.webhook){box.innerHTML='<div class="msg err">Add your n8n webhook URL under Connections first, or turn on demo mode.</div>';$('go').disabled=false;return}
+  if(!cfg.demo&&/\/webhook-test\//.test(cfg.webhook)){box.innerHTML='<div class="msg err">This is the n8n test URL, which only works once after you click Listen for test event. Publish the workflow in n8n and use the Production URL instead. It contains /webhook/ rather than /webhook-test/.</div>';$('go').disabled=false;return}
+  for(var i=0;i<files.length;i++){var f=files[i],slot=document.createElement('div');slot.className='msg';slot.textContent='Reading '+f.name+'…';box.appendChild(slot);
+    try{var out;
+      if(cfg.demo){await new Promise(function(r){setTimeout(r,700)});var r=DEMO[i%DEMO.length];out={status:r.status,issues:r.issues,data:{vendor_name:r.vendor_name,invoice_number:r.invoice_number,invoice_date:r.invoice_date,currency:r.currency,subtotal:r.subtotal,tax_total:r.tax_total,discount_total:r.discount_total,total:r.total,line_items:r.line_items},meta:{model:'demo',prompt_version:'v2',latency_ms:r.latency_ms}}}
+      else{var fd=new FormData();fd.append('file',f);
+        var res=await fetch(cfg.webhook+(cfg.webhook.indexOf('?')>-1?'&':'?')+'prompt='+encodeURIComponent(cfg.prompt),{method:'POST',body:fd});
+        if(!res.ok)throw new Error('n8n answered with status '+res.status+'. Check the workflow run in n8n.');out=await res.json()}
+      slot.outerHTML=resultCard(out,f.name)}
+    catch(e){slot.className='msg err';slot.textContent=(e instanceof TypeError)?'Could not reach n8n. Check that n8n is running, the workflow is published, the URL is correct, and CORS allows this site (see Connections).':e.message}
+    if(!cfg.demo&&i<files.length-1)await new Promise(function(r){setTimeout(r,3000)})}
+  $('go').disabled=false};
+
+/* dashboard */
+var rows=[],filter='all';
+document.querySelectorAll('.chips button').forEach(function(b){b.onclick=function(){filter=b.dataset.f;
+  document.querySelectorAll('.chips button').forEach(function(x){x.setAttribute('aria-pressed',x===b)});draw()}});
+$('refresh').onclick=function(){loadRows()};
+async function loadRows(){
+  $('list').innerHTML='<div class="msg">Loading…</div>';
+  if(cfg.demo){rows=DEMO.slice();return draw()}
+  if(!cfg.sbUrl||!cfg.sbKey){$('stats').innerHTML='';$('list').innerHTML='<div class="msg">Add your Supabase URL and key under Connections, or turn on demo mode.</div>';return}
+  try{var hd={apikey:cfg.sbKey};if(/^eyJ/.test(cfg.sbKey))hd.Authorization='Bearer '+cfg.sbKey;
+    var res=await fetch(cfg.sbUrl+'/rest/v1/invoices?select=*&order=created_at.desc&limit=200',{headers:hd});
+    if(!res.ok)throw new Error('Supabase answered with status '+res.status+'. If it is 401 or an empty list, check the key and the read policy in Connections.');
+    rows=await res.json();draw()}
+  catch(e){$('stats').innerHTML='';$('list').innerHTML='<div class="msg err">'+esc(e instanceof TypeError?'Could not reach Supabase. Check the project URL.':e.message)+'</div>'}}
+function draw(){
+  var rev=rows.filter(function(r){return r.status!=='ok'}).length,lat=0;
+  rows.forEach(function(r){lat+=r.latency_ms||0});
+  $('stats').innerHTML='<div><b>'+rows.length+'</b><span>invoices</span></div><div><b>'+rev+'</b><span>need review</span></div><div><b>'+(rows.length?Math.round(lat/rows.length):0)+' ms</b><span>average read time</span></div>';
+  var v=rows.filter(function(r){return filter==='all'||r.status===filter});
+  if(!v.length){$('list').innerHTML='<div class="msg">'+(rows.length?'No invoices match this filter.':'No invoices yet. Upload one and it will appear here.')+'</div>';return}
+  $('list').innerHTML='<div class="tbl"><table><thead><tr><th>Vendor</th><th>Invoice</th><th>Date</th><th class="n">Total</th><th>Status</th><th class="n">Read time</th></tr></thead><tbody>'
+  +v.map(function(r,i){var li=(typeof r.line_items==='string'?JSON.parse(r.line_items):r.line_items)||[],is=(typeof r.issues==='string'?JSON.parse(r.issues):r.issues)||[];
+    return '<tr class="main" tabindex="0" data-i="'+i+'"><td>'+esc(r.vendor_name||'Unknown')+'</td><td>'+esc(r.invoice_number||'–')+'</td><td>'+esc(r.invoice_date||'–')+'</td><td class="n">'+money(r.total,r.currency)+'</td><td>'+pill(r.status)+'</td><td class="n">'+esc(r.latency_ms||'–')+' ms</td></tr>'
+    +'<tr class="detail" hidden><td colspan="6">'+(li.length?'<table><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Unit price</th><th class="n">Amount</th></tr></thead><tbody>'+li.map(function(l){return '<tr><td>'+esc(l.description)+'</td><td class="n">'+esc(l.quantity)+'</td><td class="n">'+money(l.unit_price,r.currency)+'</td><td class="n">'+money(l.amount,r.currency)+'</td></tr>'}).join('')+'</tbody></table>':'No line items.')
+    +(is.length?'<ul class="issues">'+is.map(function(x){return '<li>'+esc(x)+'</li>'}).join('')+'</ul>':'')
+    +'<div class="meta">'+esc(r.file_name||'')+' · '+esc(r.model||'')+' · prompt '+esc(r.prompt_version||'')+' · '+esc(r.input_tokens||0)+' in / '+esc(r.output_tokens||0)+' out tokens</div></td></tr>'}).join('')+'</tbody></table></div>';
+  document.querySelectorAll('tr.main').forEach(function(t){var tg=function(){var d=t.nextElementSibling;d.hidden=!d.hidden};t.onclick=tg;t.onkeydown=function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();tg()}}})}
+
+show((location.hash||'#upload').slice(1));
+window.addEventListener('hashchange',function(){show((location.hash||'#upload').slice(1))});
+})();
+</script>
+</body>
+</html>
